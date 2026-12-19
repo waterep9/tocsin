@@ -1,0 +1,19 @@
+services:
+  tocsin:
+    build: .
+    image: tocsin:1.0.0
+    ports:
+      - "8080:8080"
+    environment:
+      TOCSIN_DB: /data/tocsin.db
+      TOCSIN_WEBHOOK_SECRET: ${TOCSIN_WEBHOOK_SECRET:-tocsin-dev-webhook-secret}
+      TOCSIN_WEBHOOK_ALLOW_HOSTS: ${TOCSIN_WEBHOOK_ALLOW_HOSTS:-}
+      TOCSIN_RATE_CAPACITY: ${TOCSIN_RATE_CAPACITY:-1200}
+      TOCSIN_RATE_REFILL: ${TOCSIN_RATE_REFILL:-600}
+      TOCSIN_WORKERS: "1"
+    volumes:
+      - tocsin-data:/data
+    restart: unless-stopped
+
+volumes:
+  tocsin-data: {}

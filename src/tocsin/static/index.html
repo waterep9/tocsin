@@ -1,0 +1,966 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tocsin · 值班告警与事件升级</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c2412d'/%3E%3Cpath d='M16 7a6 6 0 0 0-6 6c0 5-2 7-2 7h16s-2-2-2-7a6 6 0 0 0-6-6zm-1.8 15a2 2 0 0 0 3.6 0z' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f5f3ef; --panel: #ffffff; --line: #e6e1d9; --line-2: #d5cfc5;
+    --ink: #1b2430; --muted: #667085; --faint: #98a2b3;
+    --brand: #c2412d; --brand-2: #9f2f1f; --brand-soft: #fdece8;
+    --navy: #16212c; --navy-2: #223140;
+    --ok: #067647; --ok-bg: #e8f7ef; --bad: #b42318; --bad-bg: #fde7e5;
+    --warn: #b54708; --warn-bg: #fff4dd; --info: #1d5fbf; --info-bg: #e8f1fd;
+    --purple: #6941c6; --purple-bg: #f1ecfd; --teal: #0e7090; --teal-bg: #e4f5f9;
+    --gray: #475467; --gray-bg: #f2f4f7;
+    --radius: 12px; --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 1px 3px rgba(16, 24, 40, .06);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  a { color: var(--brand); text-decoration: none; cursor: pointer; }
+  button { font: inherit; cursor: pointer; }
+  header { position: sticky; top: 0; z-index: 20; background: var(--navy); color: #f4f6f8;
+    display: flex; align-items: center; gap: 16px; padding: 0 22px; height: 56px; box-shadow: 0 2px 10px rgba(0,0,0,.16); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: .2px; white-space: nowrap; }
+  .brand .logo { width: 28px; height: 28px; border-radius: 8px; background: var(--brand); display: grid; place-items: center; color: #fff; }
+  .brand small { font-weight: 400; color: #9fb0c0; font-size: 12px; margin-left: 2px; }
+  nav { display: flex; gap: 3px; margin-left: 10px; }
+  nav button { background: transparent; border: 0; color: #c8d3dd; padding: 7px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
+  nav button:hover { background: var(--navy-2); color: #fff; }
+  nav button.active { background: var(--brand); color: #fff; font-weight: 600; }
+  .spacer { flex: 1; }
+  .hdr-right { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #9fb0c0; white-space: nowrap; }
+  .hdr-right select { background: var(--navy-2); color: #eef2f6; border: 1px solid #35485a; border-radius: 7px; padding: 5px 8px; font-size: 12px; max-width: 130px; }
+  .hdr-right .btn-top { background: var(--navy-2); color: #e7edf3; border: 1px solid #35485a; border-radius: 7px; padding: 6px 10px; font-size: 12px; }
+  .hdr-right .btn-top:hover { border-color: #6b8299; }
+  main { max-width: 1320px; margin: 0 auto; padding: 20px 22px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .2px; }
+  h2 { font-size: 15px; margin: 0; }
+  h3 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .muted { color: var(--muted); }
+  .faint { color: var(--faint); }
+  .hint { color: var(--muted); font-size: 12px; }
+  .nowrap { white-space: nowrap; }
+
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+  .page-head .meta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #12b76a; display: inline-block; box-shadow: 0 0 0 3px rgba(18,183,106,.16); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); margin-bottom: 16px; }
+  .panel.flush { padding: 0; overflow: hidden; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .panel-head p { margin: 3px 0 0; }
+  .section-gap { margin-top: 16px; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .stat { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px 16px 14px; box-shadow: var(--shadow); overflow: hidden; }
+  .stat::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--line-2); }
+  .stat.red::before { background: var(--brand); } .stat.amber::before { background: #dc8a16; }
+  .stat.blue::before { background: var(--info); } .stat.green::before { background: var(--ok); }
+  .stat .k { color: var(--muted); font-size: 12px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+  .stat .v { font-size: 28px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; letter-spacing: -.5px; }
+  .stat .v small { font-size: 12px; color: var(--muted); font-weight: 500; margin-left: 5px; letter-spacing: 0; }
+  .stat .s { margin-top: 7px; color: var(--muted); font-size: 12px; }
+  .stat .s b { color: var(--ink); font-weight: 600; }
+
+  .overview-grid { display: grid; grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .overview-grid > div > .panel:last-child { margin-bottom: 0; }
+  .sev-bars { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 12px; }
+  .sev-bars-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .sev-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .sev-row:last-child { margin-bottom: 0; }
+  .sev-row .pill { width: 58px; justify-content: center; }
+  .sev-row .bar { flex: 1; height: 8px; background: #f0ede8; border-radius: 999px; overflow: hidden; }
+  .sev-row .bar i { display: block; height: 100%; border-radius: 999px; min-width: 2px; }
+  .sev-fill-critical { background: #d92d20; } .sev-fill-high { background: #e4622a; }
+  .sev-fill-medium { background: #dc8a16; } .sev-fill-low { background: #98a2b3; }
+  .sev-row b { width: 18px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; background: #fbfaf8; }
+  td { padding: 10px 10px; border-bottom: 1px solid #f1eee9; vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr.clickable { cursor: pointer; }
+  tbody tr.clickable:hover { background: #fbfaf8; }
+  .table-wrap { overflow-x: auto; }
+
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; line-height: 1.55; }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; }
+  .pill.nodot::before { display: none; }
+  .sev-critical { color: #b42318; background: #fde7e5; }
+  .sev-high { color: #c4320a; background: #ffead5; }
+  .sev-medium { color: #b54708; background: #fff4dd; }
+  .sev-low { color: #475467; background: #eef0f3; }
+  .st-triggered { color: #b42318; background: #fde7e5; }
+  .st-acknowledged { color: #1d5fbf; background: #e8f1fd; }
+  .st-resolved { color: #067647; background: #e8f7ef; }
+  .es-running { color: #1d5fbf; background: #e8f1fd; }
+  .es-exhausted { color: #475467; background: #eef0f3; }
+  .es-cancelled { color: #475467; background: #eef0f3; }
+  .del-pending { color: #b54708; background: #fff4dd; }
+  .del-sending { color: #1d5fbf; background: #e8f1fd; }
+  .del-delivered { color: #067647; background: #e8f7ef; }
+  .del-dead { color: #b42318; background: #fde7e5; }
+  .del-cancelled, .del-recorded { color: #475467; background: #eef0f3; }
+  .src-override { color: #6941c6; background: #f1ecfd; }
+  .src-rotation { color: #0e7090; background: #e4f5f9; }
+  .phase-active { color: #6941c6; background: #f1ecfd; }
+  .phase-upcoming { color: #1d5fbf; background: #e8f1fd; }
+  .phase-past { color: #667085; background: #eef0f3; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid transparent; border-radius: 8px; padding: 7px 13px; font-size: 13px; font-weight: 600; background: var(--brand); color: #fff; transition: background .12s, border-color .12s; white-space: nowrap; }
+  .btn:hover { background: var(--brand-2); }
+  .btn.ghost { background: #fff; color: var(--ink); border-color: var(--line-2); font-weight: 500; }
+  .btn.ghost:hover { border-color: #a9a196; background: #fbfaf8; }
+  .btn.info { background: var(--info); } .btn.info:hover { background: #174ea6; }
+  .btn.ok { background: var(--ok); } .btn.ok:hover { background: #05603a; }
+  .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  input, select, textarea { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 10px; outline: none; }
+  input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(194,65,45,.12); }
+  textarea { resize: vertical; width: 100%; }
+
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .filter { border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 999px; padding: 4px 10px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+  .filter span { background: #f2f0ec; color: var(--muted); border-radius: 999px; padding: 0 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .filter.active { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600; }
+  .filter.active span { background: rgba(255,255,255,.16); color: #fff; }
+
+  .workspace { display: grid; grid-template-columns: 372px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .list-panel { padding: 14px 12px 10px 14px; margin-bottom: 0; }
+  .list-panel .panel-head { padding: 0 4px; }
+  .inc-list { max-height: 76vh; overflow-y: auto; padding-right: 4px; }
+  .inc-item { position: relative; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 9px 14px; margin-bottom: 8px; cursor: pointer; background: #fff; transition: border-color .12s, box-shadow .12s; overflow: hidden; }
+  .inc-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--line-2); }
+  .inc-item.sev-border-critical::before { background: #d92d20; } .inc-item.sev-border-high::before { background: #e4622a; }
+  .inc-item.sev-border-medium::before { background: #dc8a16; } .inc-item.sev-border-low::before { background: #98a2b3; }
+  .inc-item:hover { border-color: #c9c2b6; box-shadow: var(--shadow); }
+  .inc-item.selected { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(194,65,45,.14); background: #fffdfc; }
+  .inc-top { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+  .inc-time { margin-left: auto; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .inc-title { font-weight: 650; font-size: 13.5px; line-height: 1.4; margin-bottom: 4px; }
+  .inc-sub { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+  .inc-foot { margin-top: 6px; color: var(--muted); font-size: 11.5px; border-top: 1px dashed #eee9e1; padding-top: 6px; }
+
+  .detail-panel { margin-bottom: 0; min-height: 420px; }
+  .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .detail-title { font-size: 19px; font-weight: 700; margin: 5px 0 4px; line-height: 1.35; }
+  .detail-sub { color: var(--muted); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  .detail-desc { background: #fbfaf8; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; color: #344054; font-size: 13px; margin: 12px 0; }
+  .meta-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0 14px; }
+  .meta-cell { background: #fbfaf8; border: 1px solid #efeae2; border-radius: 9px; padding: 8px 10px; min-width: 0; }
+  .meta-cell .k { color: var(--muted); font-size: 11px; margin-bottom: 2px; }
+  .meta-cell .v { font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .meta-cell .v small { font-weight: 400; color: var(--muted); display: block; font-size: 11px; margin-top: 1px; }
+
+  .action-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #fff8f6; border: 1px solid #f6d5cd; border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+  .action-bar input { flex: 1; min-width: 180px; padding: 6px 9px; font-size: 13px; }
+  .detail-grid { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 20px; }
+  .timeline { margin: 0; padding: 0 0 0 4px; }
+  .tl-item { position: relative; border-left: 2px solid var(--line); margin-left: 5px; padding: 0 0 14px 15px; }
+  .tl-item:last-child { padding-bottom: 2px; }
+  .tl-item::before { content: ""; position: absolute; left: -6px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: #cbd5e1; border: 2px solid #fff; box-shadow: 0 0 0 1px #e2e8f0; }
+  .tl-item.k-notified::before { background: var(--brand); box-shadow: 0 0 0 1px #f3b5a8; }
+  .tl-item.k-ack::before { background: var(--info); box-shadow: 0 0 0 1px #b6cef5; }
+  .tl-item.k-resolved::before { background: var(--ok); box-shadow: 0 0 0 1px #a9dfc2; }
+  .tl-item.k-note::before { background: var(--purple); box-shadow: 0 0 0 1px #d5c8f6; }
+  .tl-item.k-alert::before { background: #e4622a; box-shadow: 0 0 0 1px #f3c3aa; }
+  .tl-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 2px; }
+  .tl-kind { font-weight: 650; font-size: 12.5px; }
+  .tl-actor { color: var(--faint); font-size: 11.5px; }
+  .tl-time { margin-left: auto; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .tl-body { color: #344054; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+  .snapshot { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 11px; }
+  .notif-block { margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 14px; }
+  .snap-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; }
+  .snap-step { background: #f8f7f4; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-size: 12px; }
+  .snap-step b { color: var(--brand); margin-right: 4px; }
+  .arrow { color: var(--faint); font-size: 12px; }
+  .note-form { margin-top: 14px; display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+  .note-form textarea { flex: 1; min-width: 180px; font-size: 13px; }
+  .empty { padding: 46px 18px; text-align: center; color: var(--muted); }
+  .empty .big { font-size: 15px; color: var(--ink); font-weight: 600; margin: 10px 0 4px; }
+  .empty.small { padding: 24px 10px; font-size: 13px; }
+
+  .oncall-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .oncall-controls label { font-size: 12px; color: var(--muted); }
+  .oncall-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .schedule-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
+  .schedule-card .sc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .schedule-card .sc-name { font-weight: 700; font-size: 15px; }
+  .schedule-card .sc-rot { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .oncall-person { display: flex; align-items: center; gap: 11px; background: #fbfaf8; border: 1px solid #efeae2; border-radius: 10px; padding: 10px 12px; }
+  .avatar { width: 38px; height: 38px; border-radius: 10px; background: var(--navy); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 15px; flex-shrink: 0; }
+  .avatar.override { background: var(--purple); }
+  .oncall-person .nm { font-weight: 700; font-size: 15px; line-height: 1.3; }
+  .oncall-person .em { color: var(--muted); font-size: 11.5px; }
+  .kv { display: grid; grid-template-columns: 78px 1fr; gap: 4px 8px; font-size: 12.5px; }
+  .kv dt { color: var(--muted); margin: 0; } .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .participants { display: flex; flex-wrap: wrap; gap: 5px; }
+  .pchip { border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px; color: var(--muted); background: #fff; }
+  .pchip.current { border-color: var(--brand); color: var(--brand-2); background: var(--brand-soft); font-weight: 600; }
+  .override-note { background: #f7f4fe; border: 1px solid #e3d9fa; color: #4a2f9a; border-radius: 8px; padding: 7px 9px; font-size: 12px; }
+  .upcoming { border-top: 1px dashed var(--line); padding-top: 8px; font-size: 12px; color: var(--muted); }
+  .upcoming div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  .upcoming b { color: var(--ink); font-weight: 600; }
+  .form-grid { display: grid; grid-template-columns: 1.1fr 1.1fr 1fr 1fr 1.3fr auto; gap: 10px; align-items: end; }
+  .field label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+  .field input, .field select { width: 100%; }
+
+  .policy-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 14px; box-shadow: var(--shadow); }
+  .policy-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .policy-head .nm { font-weight: 700; font-size: 15px; }
+  .ver { font-family: var(--mono); font-size: 11.5px; background: var(--navy); color: #fff; border-radius: 6px; padding: 2px 7px; }
+  .chain { display: flex; align-items: stretch; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .chain-step { display: flex; align-items: center; gap: 9px; border: 1px solid var(--line); background: #fbfaf8; border-radius: 10px; padding: 8px 11px; min-width: 0; }
+  .chain-step .num { width: 24px; height: 24px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-2); display: grid; place-items: center; font-weight: 700; font-size: 12px; flex-shrink: 0; }
+  .chain-step .tg { font-weight: 600; font-size: 13px; }
+  .chain-step .wt { color: var(--muted); font-size: 11.5px; }
+  .policy-foot { margin-top: 11px; display: flex; gap: 14px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+  .callout { background: #fbfaf8; border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 9px; padding: 11px 13px; font-size: 12.5px; color: #475467; margin-bottom: 16px; }
+  .callout b { color: var(--ink); }
+  .code { background: #16212c; color: #e6edf3; border-radius: 10px; padding: 13px 15px; font-family: var(--mono); font-size: 12px; line-height: 1.65; overflow-x: auto; margin: 0; white-space: pre; }
+  .audit-verify { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #fbfaf8; margin-bottom: 14px; }
+  .audit-verify.ok { background: #f2fbf6; border-color: #b7e4cc; }
+  .audit-verify.bad { background: #fef4f2; border-color: #f2c1ba; }
+  .audit-detail { max-width: 420px; overflow-wrap: anywhere; color: #475467; font-family: var(--mono); font-size: 11.5px; }
+  .hash { color: var(--faint); font-family: var(--mono); font-size: 11px; }
+  .act-badge { font-family: var(--mono); font-size: 11.5px; padding: 2px 7px; border-radius: 6px; background: #eef0f3; color: #344054; white-space: nowrap; }
+  .act-incident { background: #fdece8; color: #9f2f1f; } .act-escalation { background: #e8f1fd; color: #1d5fbf; }
+  .act-key { background: #f1ecfd; color: #5b34b3; } .act-override { background: #e4f5f9; color: #0e7090; }
+
+  .skeleton { height: 14px; border-radius: 6px; background: linear-gradient(90deg, #eeeae4 25%, #f7f5f2 37%, #eeeae4 63%); background-size: 400% 100%; animation: shimmer 1.4s ease infinite; margin-bottom: 10px; }
+  .skeleton.short { width: 55%; } .skeleton.tall { height: 120px; }
+  @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+
+  .toast-wrap { position: fixed; right: 20px; top: 68px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+  .toast { background: var(--navy); color: #fff; padding: 10px 14px; border-radius: 10px; box-shadow: 0 8px 24px rgba(16,24,40,.22); font-size: 13px; line-height: 1.45; border-left: 4px solid #12b76a; animation: toastIn .18s ease; }
+  .toast.bad { border-left-color: #f97066; }
+  @keyframes toastIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+  .modal-mask { position: fixed; inset: 0; z-index: 80; background: rgba(14, 22, 31, .62); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 20px; }
+  .modal { width: 100%; max-width: 460px; background: #fff; border-radius: 16px; padding: 24px 24px 20px; box-shadow: 0 24px 60px rgba(0,0,0,.3); position: relative; }
+  .modal h2 { font-size: 18px; margin: 0 0 5px; }
+  .modal p { color: var(--muted); font-size: 13px; margin: 0 0 14px; line-height: 1.6; }
+  .modal .logo-big { width: 42px; height: 42px; border-radius: 12px; background: var(--brand); color: #fff; display: grid; place-items: center; margin-bottom: 12px; }
+  .modal input { width: 100%; margin-bottom: 10px; padding: 9px 11px; }
+  .modal .err { color: var(--bad); background: var(--bad-bg); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; margin-bottom: 10px; }
+  .modal .close { position: absolute; right: 14px; top: 12px; border: 0; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; padding: 4px; }
+  .modal .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+  @media (max-width: 1100px) {
+    .overview-grid, .workspace, .detail-grid { grid-template-columns: 1fr; }
+    .inc-list { max-height: 340px; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    nav { overflow-x: auto; }
+    .hdr-right .actor-label { display: none; }
+  }
+  @media (max-width: 760px) {
+    header { padding: 0 12px; gap: 8px; }
+    .brand small { display: none; }
+    main { padding: 14px 12px 50px; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toasts" class="toast-wrap"></div>
+<script>
+(() => {
+  "use strict";
+
+  const TABS = [
+    { id: "overview", label: "总览" },
+    { id: "incidents", label: "事件" },
+    { id: "oncall", label: "值班表" },
+    { id: "policies", label: "升级策略" },
+    { id: "services", label: "服务" },
+    { id: "audit", label: "审计" },
+  ];
+  const SEV_LABEL = { critical: "紧急", high: "高", medium: "中", low: "低" };
+  const SEVERITIES = ["critical", "high", "medium", "low"];
+  const STATUS_LABEL = { triggered: "触发中", acknowledged: "已确认", resolved: "已解决" };
+  const ESC_LABEL = { running: "升级中", exhausted: "轮次耗尽", cancelled: "已停止" };
+  const DELIVERY_LABEL = { pending: "待投递", sending: "投递中", delivered: "已送达", dead: "死信", cancelled: "已取消", recorded: "已记录" };
+  const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+  const EVENT_LABEL = {
+    "incident.triggered": "事件触发", "alert.attached": "重复告警合并", "escalation.notified": "升级通知",
+    "escalation.unresolved": "升级目标未解析", "escalation.exhausted": "升级轮次耗尽",
+    "incident.acknowledged": "事件确认", "incident.resolved": "事件解决", "note.added": "处置备注",
+  };
+
+  const state = {
+    token: "", tab: "overview", loadingTab: null, modalOpen: false, tokenError: "", booted: false, fatal: "",
+    users: [], schedulesRef: [], policiesRef: [], servicesRef: [],
+    overview: null, incidents: [], incidentFilter: "all", selectedIncidentId: null, detail: null, detailLoading: false,
+    oncall: null, schedulesFull: [], oncallAt: null,
+    audit: null, auditVerify: null,
+    actorId: localStorage.getItem("tocsin_actor") || "",
+  };
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const esc = (v) => String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const pad = (n) => String(n).padStart(2, "0");
+
+  function fmtTime(ts, withYear) {
+    if (!ts) return "—";
+    const d = new Date(ts * 1000);
+    return (withYear ? d.getFullYear() + "-" : "") + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+  function fmtShort(ts) {
+    if (!ts) return "—";
+    const d = new Date(ts * 1000);
+    return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.round(sec));
+    if (sec < 60) return sec + " 秒";
+    if (sec < 3600) return Math.floor(sec / 60) + " 分 " + (sec % 60) + " 秒";
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return h + " 小时 " + m + " 分";
+  }
+  function fmtWait(sec) {
+    if (sec < 60) return sec + " 秒";
+    if (sec < 3600) return Math.round(sec / 60) + " 分钟";
+    const h = sec / 3600;
+    return Number.isInteger(h) ? h + " 小时" : h.toFixed(1) + " 小时";
+  }
+  function fmtRelative(ts) {
+    if (!ts) return "不再升级";
+    const diff = ts - Date.now() / 1000;
+    return diff >= 0 ? "还有 " + fmtDur(diff) : "已到期 " + fmtDur(-diff);
+  }
+  function toLocalInput(ts) {
+    const d = new Date(ts * 1000);
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function userName(id) {
+    const u = state.users.find((x) => x.id === id);
+    return u ? u.name : (id || "—");
+  }
+  function scheduleName(id) {
+    const s = state.schedulesRef.find((x) => x.id === id) || state.schedulesFull.find((x) => x.id === id);
+    return s ? s.name : id;
+  }
+  function policyName(id) {
+    const p = state.policiesRef.find((x) => x.id === id);
+    return p ? p.name : id;
+  }
+  function targetName(type, id) {
+    return (type === "schedule" ? "值班表「" + scheduleName(id) + "」" : "值班人「" + userName(id) + "」");
+  }
+  function toast(message, kind) {
+    const box = $("#toasts");
+    if (!box) return;
+    const el = document.createElement("div");
+    el.className = "toast" + (kind === "bad" ? " bad" : "");
+    el.textContent = message;
+    box.appendChild(el);
+    setTimeout(() => { el.remove(); }, 3800);
+  }
+  function pill(cls, label) { return '<span class="pill ' + cls + '">' + esc(label) + "</span>"; }
+  const sevPill = (s) => pill("sev-" + s, SEV_LABEL[s] || s);
+  const statePill = (s) => pill("st-" + s, STATUS_LABEL[s] || s);
+  const escPill = (s) => pill("es-" + s, ESC_LABEL[s] || s);
+  const delPill = (s) => pill("del-" + s, DELIVERY_LABEL[s] || s);
+
+  async function api(path, opts) {
+    opts = opts || {};
+    const headers = Object.assign({ "Authorization": "Bearer " + state.token }, opts.headers || {});
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    let res;
+    try {
+      res = await fetch(path, { method: opts.method || "GET", headers: headers, body: opts.body });
+    } catch (netErr) {
+      const e = new Error("网络请求失败：" + netErr.message); e.status = 0; throw e;
+    }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (_e) { data = { message: text }; }
+    if (!res.ok) {
+      const msg = (data && (data.message || data.error)) || ("HTTP " + res.status);
+      const err = new Error(msg); err.status = res.status; err.data = data; throw err;
+    }
+    return data;
+  }
+
+  function ensureActor() {
+    const active = state.users.filter((u) => u.active);
+    if (!state.actorId || !active.some((u) => u.id === state.actorId)) {
+      state.actorId = active.length ? active[0].id : "";
+      localStorage.setItem("tocsin_actor", state.actorId);
+    }
+  }
+
+  async function loadRefs() {
+    const [u, s, p, sv] = await Promise.all([
+      api("/api/users"), api("/api/schedules"), api("/api/policies"), api("/api/services"),
+    ]);
+    state.users = u.items; state.schedulesRef = s.items; state.policiesRef = p.items; state.servicesRef = sv.items;
+    ensureActor();
+  }
+
+  async function loadDetail() {
+    if (!state.selectedIncidentId) { state.detail = null; return; }
+    try {
+      state.detail = await api("/api/incidents/" + encodeURIComponent(state.selectedIncidentId));
+    } catch (e) {
+      if (e.status === 404) { state.detail = null; state.selectedIncidentId = null; }
+      else throw e;
+    }
+  }
+
+  async function loadTab(tab) {
+    if (tab === "overview") {
+      state.overview = await api("/api/overview");
+    } else if (tab === "incidents") {
+      const inc = await api("/api/incidents?limit=100");
+      state.incidents = inc.items;
+      if (state.selectedIncidentId) {
+        state.detailLoading = true;
+        try { await loadDetail(); } finally { state.detailLoading = false; }
+      } else {
+        state.detail = null;
+      }
+    } else if (tab === "oncall") {
+      const q = state.oncallAt !== null ? "?at=" + encodeURIComponent(String(state.oncallAt)) : "";
+      const oc = await api("/api/oncall" + q);
+      const full = await Promise.all(state.schedulesRef.map((s) => api("/api/schedules/" + encodeURIComponent(s.id))));
+      state.oncall = oc; state.schedulesFull = full;
+    } else if (tab === "policies") {
+      state.policiesRef = (await api("/api/policies")).items;
+    } else if (tab === "services") {
+      const sv = await api("/api/services");
+      state.servicesRef = sv.items;
+      state.policiesRef = (await api("/api/policies")).items;
+    } else if (tab === "audit") {
+      const [list, verify] = await Promise.all([api("/api/audit?limit=200"), api("/api/audit/verify")]);
+      state.audit = list; state.auditVerify = verify;
+    }
+  }
+
+  // ------------------------------------------------------------------ 渲染
+  function renderHeader() {
+    ensureActor();
+    const active = state.users.filter((u) => u.active);
+    const nav = TABS.map((t) => '<button data-action="tab" data-tab="' + t.id + '" class="' + (state.tab === t.id ? "active" : "") + '">' + t.label + "</button>").join("");
+    const actorOpts = active.map((u) => '<option value="' + esc(u.id) + '"' + (u.id === state.actorId ? " selected" : "") + ">" + esc(u.name) + "</option>").join("");
+    const right = state.token
+      ? '<span class="actor-label">当前操作人</span><select id="actor-select" title="确认/解决事件时使用的值班人身份（未绑定用户的 Key）">' + actorOpts + "</select>"
+        + '<button class="btn-top" data-action="refresh">刷新</button><button class="btn-top" data-action="show-token">更换令牌</button>'
+      : "";
+    return '<header><div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></span>Tocsin<small>值班告警与事件升级</small></div>'
+      + "<nav>" + nav + '</nav><div class="spacer"></div><div class="hdr-right">' + right + "</div></header>";
+  }
+
+  function renderOverview() {
+    const ov = state.overview;
+    if (!ov) return '<div class="panel"><div class="skeleton tall"></div><div class="skeleton"></div></div>';
+    const inc = ov.incidents, notif = ov.notifications;
+    const openInc = ov.recent_incidents.filter((i) => i.status !== "resolved");
+    const runningCount = openInc.filter((i) => i.escalation_state === "running").length;
+    const cards = ''
+      + '<div class="stat red"><div class="k">未解决事件</div><div class="v">' + inc.open + '<small>/ 共 ' + inc.total + ' 条</small></div>'
+      + '<div class="s">触发中 <b>' + inc.status.triggered + '</b> · 已确认 <b>' + inc.status.acknowledged + '</b> · 已解决 <b>' + inc.status.resolved + '</b></div></div>'
+      + '<div class="stat amber"><div class="k">待执行升级步骤</div><div class="v">' + ov.jobs.pending + '<small>个定时任务</small></div>'
+      + '<div class="s">升级进行中 <b>' + runningCount + '</b> 条 · 当前生效顶班 <b>' + ov.active_overrides + '</b> 条</div></div>'
+      + '<div class="stat blue"><div class="k">通知记录</div><div class="v">' + notif.total + '<small>条</small></div>'
+      + '<div class="s">已记录 <b>' + notif.status.recorded + '</b> · 待投递 <b>' + (notif.status.pending + notif.status.sending) + '</b> · 死信 <b>' + notif.status.dead + '</b></div></div>'
+      + '<div class="stat green"><div class="k">目录规模</div><div class="v">' + ov.catalog.services + '<small>个服务</small></div>'
+      + '<div class="s">' + ov.catalog.schedules + ' 张值班表 · ' + ov.catalog.policies + ' 条策略 · ' + ov.catalog.users + ' 位值班人</div></div>';
+
+    const sevBars = SEVERITIES.map((s) => {
+      const n = inc.open_by_severity[s] || 0;
+      return '<div class="sev-row"><span class="pill sev-' + s + '">' + SEV_LABEL[s] + "</span><div class=\"bar\"><i class=\"sev-fill-" + s + "\" style=\"width:" + (inc.open ? Math.round(n / inc.open * 100) : 0) + '%"></i></div><b>' + n + "</b></div>";
+    }).join("");
+
+    const rows = openInc.length ? openInc.map((i) => ''
+      + '<tr class="clickable" data-action="open-incident" data-id="' + esc(i.id) + '">'
+      + "<td>" + sevPill(i.severity) + "</td>"
+      + '<td><div class="inc-title" style="margin:0">' + esc(i.title) + '</div><div class="mono faint">' + esc(i.id) + " · " + esc(i.service_name || i.service_id) + "</div></td>"
+      + "<td>" + statePill(i.status) + "</td>"
+      + '<td><div>' + escPill(i.escalation_state) + '</div><div class="hint" style="margin-top:3px">第 ' + (i.escalation_round + 1) + " 轮 · 第 " + (i.escalation_step + 1) + " 步</div></td>"
+      + '<td class="nowrap"><span class="mono">' + (i.next_escalation_at ? esc(fmtShort(i.next_escalation_at)) : "—") + "</span>"
+      + (i.next_escalation_at ? '<div class="hint" data-countdown="' + i.next_escalation_at + '">' + esc(fmtRelative(i.next_escalation_at)) + "</div>" : "") + "</td>"
+      + '<td class="nowrap">' + i.alert_count + " 条</td></tr>").join("")
+      : '<tr><td colspan="6"><div class="empty small">当前没有未解决的事件</div></td></tr>';
+
+    const oncallCards = ov.oncall.map((v) => {
+      const cur = v.current, resp = cur.responder;
+      return '<div class="schedule-card" style="padding:12px 13px; gap:8px">'
+        + '<div class="sc-head"><div><div class="sc-name" style="font-size:13.5px">' + esc(v.schedule.name) + '</div><div class="sc-rot">' + esc(rotationText(v.schedule)) + "</div></div>" + pill("src-" + cur.source, cur.source === "override" ? "顶班" : "轮值") + "</div>"
+        + '<div class="oncall-person" style="padding:8px 10px"><div class="avatar' + (cur.source === "override" ? " override" : "") + '" style="width:32px;height:32px;font-size:13px">' + esc((resp.name || "?").slice(0, 1)) + '</div><div><div class="nm" style="font-size:14px">' + esc(resp.name) + '</div><div class="em">' + esc(resp.email) + "</div></div></div>"
+        + '<dl class="kv"><dt>本班时段</dt><dd>' + esc(fmtShort(v.period.start_at)) + " → " + esc(fmtShort(v.period.end_at)) + "</dd>"
+        + "<dt>下次交接</dt><dd>" + (v.next_change_at ? esc(fmtShort(v.next_change_at)) + " · " + esc(v.next_responder ? v.next_responder.name : "—") : "—") + "</dd></dl></div>";
+    }).join("") || '<div class="empty small">还没有值班表</div>';
+
+    return '<div class="page-head"><div><h1>值班与事件总览</h1><div class="sub">从告警摄入、去重合并、按策略快照多轮升级，到值班人确认与解决的全链路概况。</div></div>'
+      + '<div class="meta"><span class="chip"><span class="live-dot"></span>自动刷新 15s</span><span>数据生成于 ' + esc(fmtTime(ov.generated_at)) + "</span></div></div>"
+      + '<div class="stats">' + cards + "</div>"
+      + '<div class="overview-grid"><div>'
+      + '<section class="panel"><div class="panel-head"><h2>进行中的事件</h2><span class="hint">点击行查看时间线并处置</span></div>'
+      + '<div class="table-wrap"><table><thead><tr><th>级别</th><th>事件</th><th>状态</th><th>升级进度</th><th>下次升级</th><th>告警</th></tr></thead><tbody>' + rows + "</tbody></table></div>"
+      + '<div class="sev-bars"><div class="sev-bars-title">未解决事件的严重级别分布</div>' + sevBars + "</div></section>"
+      + '</div><div><section class="panel"><div class="panel-head"><h2>当前值班</h2><span class="hint">按各表时区实时解析</span></div>'
+      + '<div style="display:grid; gap:10px">' + oncallCards + "</div></section></div></div>";
+  }
+
+  function rotationText(s) {
+    const r = s.rotation;
+    if (!r) return "";
+    const hm = pad(r.handoff_hour) + ":" + pad(r.handoff_minute);
+    if (r.kind === "daily") return "每日 " + hm + " 交接 · " + s.timezone;
+    return "每" + (WEEKDAYS[r.weekday] || "周一") + " " + hm + " 交接 · " + s.timezone;
+  }
+
+  function renderIncItem(i) {
+    const sel = i.id === state.selectedIncidentId ? " selected" : "";
+    return '<div class="inc-item sev-border-' + i.severity + sel + '" data-action="open-incident" data-id="' + esc(i.id) + '">'
+      + '<div class="inc-top">' + sevPill(i.severity) + statePill(i.status) + '<span class="inc-time">' + esc(fmtShort(i.created_at)) + "</span></div>"
+      + '<div class="inc-title">' + esc(i.title) + "</div>"
+      + '<div class="inc-sub"><span>' + esc(i.service_name || i.service_id) + '</span><span class="mono">' + esc(i.id) + "</span></div>"
+      + '<div class="inc-foot">升级第 ' + (i.escalation_round + 1) + " 轮 · 第 " + (i.escalation_step + 1) + " 步 · " + esc(ESC_LABEL[i.escalation_state] || i.escalation_state) + " · 告警 " + i.alert_count + " 条</div></div>";
+  }
+
+  function humanEvent(ev) {
+    const d = ev.data || {};
+    switch (ev.kind) {
+      case "incident.triggered":
+        return "告警 " + esc(d.alert_id) + " 触发事件，严重级别 " + esc(SEV_LABEL[d.severity] || d.severity) + "，钉住策略版本 v" + esc(d.policy ? d.policy.revision : "?") + "，生成第一个升级任务。";
+      case "alert.attached":
+        return "重复告警 " + esc(d.alert_id) + " 合并到本事件（累计 " + esc(d.alert_count) + " 条）" + (d.severity_upgraded ? "，严重级别升级为 " + esc(SEV_LABEL[d.new_severity] || d.new_severity) : "，严重级别未变") + "。";
+      case "escalation.notified":
+        return "第 " + esc(d.round) + " 轮 · 第 " + esc(d.step) + " 步：向" + esc(targetName(d.target_type, d.target_id)) + " 当前值班人 " + esc(d.responder ? d.responder.name : "—") + " 发出通知 " + esc(d.notification_id) + "（" + (d.delivery_status === "pending" ? "已进入 Webhook 投递队列" : "已记录，未配置 Webhook") + "）。";
+      case "escalation.unresolved":
+        return "第 " + esc(d.round) + " 轮 · 第 " + esc(d.step) + " 步：" + esc(targetName(d.target_type, d.target_id)) + " 未解析出可用值班人（" + esc(d.reason) + "），按规则继续推进。";
+      case "escalation.exhausted":
+        return "全部 " + esc(d.rounds) + " 轮 × " + esc(d.steps_per_round) + " 步升级已执行完毕，仍未确认，停止继续升级并标记为轮次耗尽。";
+      case "incident.acknowledged":
+        return esc(userName(d.by)) + " 确认事件" + (d.note ? "：" + esc(d.note) : "") + "；升级围栏递增，取消 " + esc(d.cancelled_jobs) + " 个待执行步骤与 " + esc(d.cancelled_notifications) + " 条待投递通知。";
+      case "incident.resolved":
+        return esc(userName(d.by)) + " 标记事件解决" + (d.note ? "：" + esc(d.note) : "") + "；取消 " + esc(d.cancelled_jobs) + " 个待执行步骤与 " + esc(d.cancelled_notifications) + " 条待投递通知。";
+      case "note.added":
+        return esc(d.note);
+      default:
+        return esc(JSON.stringify(d));
+    }
+  }
+  function eventClass(kind) {
+    if (kind === "escalation.notified") return "k-notified";
+    if (kind === "incident.acknowledged") return "k-ack";
+    if (kind === "incident.resolved") return "k-resolved";
+    if (kind === "note.added") return "k-note";
+    if (kind === "incident.triggered" || kind === "alert.attached") return "k-alert";
+    return "";
+  }
+
+  function snapshotChain(snap) {
+    if (!snap) return "";
+    const steps = snap.steps || [];
+    return steps.map((s, idx) => '<span class="snap-step"><b>' + (idx + 1) + "</b>" + esc(s.target_type === "schedule" ? scheduleName(s.target_id) : userName(s.target_id)) + ' <span class="faint">· 等 ' + esc(fmtWait(s.wait_sec)) + "</span></span>").join('<span class="arrow">→</span>');
+  }
+
+  function renderDetail() {
+    if (state.detailLoading) {
+      return '<div class="panel-head"><h2>事件详情</h2></div><div class="skeleton short"></div><div class="skeleton" style="height:24px"></div><div class="skeleton tall"></div><div class="skeleton"></div>';
+    }
+    if (!state.selectedIncidentId) {
+      return '<div class="empty" style="padding-top:90px"><div class="logo-big" style="margin:0 auto 8px; width:44px; height:44px; border-radius:12px; background:var(--brand-soft); color:var(--brand); display:grid; place-items:center"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></div><div class="big">从左侧选择一个事件</div><div>查看钉住的策略快照、升级时间线、通知投递记录，并以值班人身份确认或解决。</div></div>';
+    }
+    const d = state.detail;
+    if (!d || d.incident.id !== state.selectedIncidentId) {
+      return '<div class="empty"><div class="big">未能加载该事件</div><div>事件不存在，或列表已刷新。请从左侧重新选择。</div></div>';
+    }
+    const inc = d.incident;
+    const svc = state.servicesRef.find((s) => s.id === inc.service_id);
+    const actions = [];
+    const active = inc.status !== "resolved";
+    if (active) {
+      actions.push('<button class="btn info" data-action="ack-incident"' + (inc.status !== "triggered" ? " disabled" : "") + '>确认事件</button>');
+      actions.push('<button class="btn ok" data-action="resolve-incident">标记解决</button>');
+    }
+    const actionBar = active
+      ? '<div class="action-bar"><input id="action-note" maxlength="2000" placeholder="处置备注（确认 / 解决时一并记录，可选）"><span class="hint">身份：<b>' + esc(userName(state.actorId)) + '</b></span>' + actions.join("") + "</div>"
+      : '<div class="action-bar" style="background:#f4fbf7;border-color:#c4e8d4"><span class="hint" style="color:var(--ok)">事件已解决，仍可补充复盘备注或查看通知记录。</span></div>';
+
+    const meta = '<div class="meta-grid">'
+      + '<div class="meta-cell"><div class="k">首次触发</div><div class="v">' + esc(fmtTime(inc.created_at)) + "<small>最近告警 " + esc(fmtTime(inc.last_alert_at)) + "</small></div></div>"
+      + '<div class="meta-cell"><div class="k">升级进度</div><div class="v">' + (inc.status === "triggered" ? "第 " + (inc.escalation_round + 1) + " 轮 · 第 " + (inc.escalation_step + 1) + " 步" : "已停止") + "<small>" + esc(ESC_LABEL[inc.escalation_state] || inc.escalation_state) + " · 围栏 epoch " + inc.escalation_epoch + "</small></div></div>"
+      + '<div class="meta-cell"><div class="k">下次升级</div><div class="v">' + (inc.next_escalation_at ? esc(fmtShort(inc.next_escalation_at)) + '<small data-countdown="' + inc.next_escalation_at + '">' + esc(fmtRelative(inc.next_escalation_at)) + "</small>" : "—<small>无后续定时步骤</small>") + "</div></div>"
+      + '<div class="meta-cell"><div class="k">告警合并</div><div class="v">' + inc.alert_count + " 条<small>策略 v" + inc.policy_revision + " · 修订 r" + inc.revision + "</small></div></div>"
+      + "</div>";
+
+    const timeline = d.events.map((ev) => '<div class="tl-item ' + eventClass(ev.kind) + '"><div class="tl-head"><span class="tl-kind">' + esc(EVENT_LABEL[ev.kind] || ev.kind) + '</span><span class="tl-actor">' + esc(ev.actor) + '</span><span class="tl-time">' + esc(fmtShort(ev.at)) + '</span></div><div class="tl-body">' + humanEvent(ev) + "</div></div>").join("");
+
+    const notifRows = d.notifications.length ? d.notifications.map((n) => "<tr>"
+      + '<td class="nowrap"><b>第 ' + n.round + " 轮 · 第 " + n.step + " 步</b></td>"
+      + '<td class="nowrap">' + (n.target_type === "schedule" ? "值班表 · " + esc(scheduleName(n.target_id)) : "个人 · " + esc(userName(n.target_id))) + "</td>"
+      + "<td>" + esc(n.responder_name || n.responder_id) + '</td>'
+      + "<td>" + delPill(n.status) + (n.last_error ? '<div class="hint" style="color:var(--bad); max-width:150px; overflow-wrap:anywhere">' + esc(n.last_error) + "</div>" : "") + "</td>"
+      + '<td class="nowrap">尝试 ' + n.attempts + " 次</td>"
+      + '<td class="nowrap">' + esc(fmtShort(n.created_at)) + "</td></tr>").join("")
+      : '<tr><td colspan="6"><div class="empty small">尚未产生通知</div></td></tr>';
+
+    const jobCounts = {};
+    d.jobs.forEach((j) => { jobCounts[j.status] = (jobCounts[j.status] || 0) + 1; });
+
+    return '<div class="detail-head"><div><div class="detail-sub">' + sevPill(inc.severity) + statePill(inc.status) + escPill(inc.escalation_state) + '<span class="mono">' + esc(inc.id) + '</span></div><div class="detail-title">' + esc(inc.title) + '</div>'
+      + '<div class="detail-sub"><span>服务 <b>' + esc(inc.service_name || inc.service_id) + '</b></span><span>指纹 <span class="mono">' + esc(inc.fingerprint) + '</span></span><span>策略 <b>' + esc(policyName(inc.policy_id)) + " v" + inc.policy_revision + "</b></span></div></div></div>"
+      + (inc.description ? '<div class="detail-desc">' + esc(inc.description) + "</div>" : "")
+      + meta + actionBar
+      + '<div class="detail-grid"><div><h3>事件时间线</h3><div class="timeline">' + timeline + "</div></div>"
+      + '<div><h3>钉住的策略快照 <span class="ver">v' + inc.policy_revision + '</span> <span class="hint" style="font-weight:400">· ' + inc.policy_snapshot.rounds + " 轮</span></h3>"
+      + '<div class="snap-line" style="margin-top:0">' + snapshotChain(inc.policy_snapshot) + "</div>"
+      + '<div class="hint" style="margin-top:8px">后续修改策略只影响新事件；本事件始终按触发时快照执行。升级任务：完成 ' + (jobCounts.done || 0) + " · 待执行 " + (jobCounts.pending || 0) + " · 已取消 " + (jobCounts.cancelled || 0) + "。</div>"
+      + '<form id="note-form" class="note-form"><textarea id="note-input" rows="2" maxlength="2000" placeholder="补充处置记录或复盘备注…"></textarea><button class="btn" type="submit">添加备注</button></form>'
+      + '<div class="callout" style="margin-top:14px; margin-bottom:0"><b>投递语义：</b>升级步进与通知入队在同一写事务内提交；确认 / 解决会递增 <span class="mono">escalation_epoch</span> 并取消待执行任务与待投递通知，迟到写回会因租约令牌不匹配而作废。</div>'
+      + "</div></div>"
+      + '<div class="notif-block"><h3>通知投递记录 <span class="hint" style="font-weight:400">· 共 ' + d.notifications.length + ' 条，记录升级步骤实际解析到的值班人</span></h3><div class="table-wrap"><table><thead><tr><th>步骤</th><th>目标</th><th>响应人</th><th>状态</th><th>尝试</th><th>入队</th></tr></thead><tbody>' + notifRows + "</tbody></table></div></div>";
+  }
+
+  function renderIncidents() {
+    if (!state.incidents.length && !state.selectedIncidentId && state.loadingTab !== "incidents") {
+      // 可能是尚未加载完成，仍渲染空列表与详情骨架
+    }
+    const all = state.incidents;
+    const counts = { all: all.length, triggered: 0, acknowledged: 0, resolved: 0 };
+    all.forEach((i) => { counts[i.status] = (counts[i.status] || 0) + 1; });
+    const f = state.incidentFilter;
+    const filters = [["all", "全部"], ["triggered", "触发中"], ["acknowledged", "已确认"], ["resolved", "已解决"]]
+      .map(([k, label]) => '<button class="filter' + (f === k ? " active" : "") + '" data-action="filter-incidents" data-filter="' + k + '">' + label + "<span>" + counts[k] + "</span></button>").join("");
+    const items = all.filter((i) => f === "all" || i.status === f);
+    const list = items.length ? items.map(renderIncItem).join("") : '<div class="empty small">没有符合筛选条件的事件</div>';
+    return '<div class="workspace"><section class="panel list-panel"><div class="panel-head"><h2>事件列表</h2><span class="hint">最近 100 条</span></div><div class="filters">' + filters + '</div><div class="inc-list">' + list + '</div></section><section class="panel detail-panel">' + renderDetail() + "</section></div>";
+  }
+
+  function renderOncall() {
+    const oc = state.oncall;
+    if (!oc) return '<div class="panel"><div class="skeleton tall"></div></div>';
+    const viewing = state.oncallAt !== null;
+    const head = '<div class="page-head"><div><h1>值班表</h1><div class="sub">每日 / 每周轮值按值班表时区（IANA）的本地交接时间计算；临时顶班优先于轮值，多个顶班重叠时后创建者生效。</div></div>'
+      + '<div class="oncall-controls"><label>查看时刻（本地时间）</label><input type="datetime-local" id="oncall-at" value="' + (viewing ? toLocalInput(state.oncallAt) : "") + '"><button class="btn ghost sm" data-action="oncall-at-apply">查看</button>'
+      + (viewing ? '<button class="btn ghost sm" data-action="oncall-at-reset">回到当前</button>' : "") + "</div></div>";
+    const timeChip = viewing ? '<div class="callout" style="margin-bottom:14px">正在查看 <b>' + esc(fmtTime(oc.at, true)) + "</b>（本地显示）的值班状态；修改上方时刻可演练任意历史或未来时间点的值班人与下次交接。</div>" : "";
+
+    const cards = oc.schedules.map((v) => {
+      const cur = v.current, resp = cur.responder;
+      const participants = v.schedule.participants.map((u) => '<span class="pchip' + (u.id === cur.rotation_responder.id ? " current" : "") + '">' + esc(u.name) + "</span>").join("");
+      const upcoming = (v.upcoming || []).slice(0, 3).map((u) => "<div><span>" + esc(fmtShort(u.at)) + " 起</span><span><b>" + esc(u.responder.name) + "</b>（" + (u.source === "override" ? "顶班" : "轮值") + "）</span></div>").join("");
+      return '<div class="schedule-card"><div class="sc-head"><div><div class="sc-name">' + esc(v.schedule.name) + '</div><div class="sc-rot">' + esc(rotationText(v.schedule)) + '</div></div><span class="pill src-' + cur.source + '">' + (cur.source === "override" ? "顶班生效" : "轮值生效") + "</span></div>"
+        + '<div class="oncall-person"><div class="avatar' + (cur.source === "override" ? " override" : "") + '">' + esc((resp.name || "?").slice(0, 1)) + '</div><div><div class="nm">' + esc(resp.name) + " " + (resp.active ? "" : '<span class="pill sev-low nodot" style="font-weight:500">已停用</span>') + '</div><div class="em">' + esc(resp.email) + " · " + esc(resp.timezone) + "</div></div></div>"
+        + (cur.source === "override" && cur.override ? '<div class="override-note">顶班窗口 ' + esc(fmtShort(cur.override.start_at)) + " → " + esc(fmtShort(cur.override.end_at)) + (cur.override.note ? " · " + esc(cur.override.note) : "") + "；轮值原定 " + esc(cur.rotation_responder.name) + "。</div>" : "")
+        + '<dl class="kv"><dt>本班时段</dt><dd>' + esc(fmtShort(v.period.start_at)) + " → " + esc(fmtShort(v.period.end_at)) + ' <span class="faint">（班次 #' + cur.shift_index + "）</span></dd>"
+        + "<dt>下次换人</dt><dd>" + (v.next_change_at ? esc(fmtTime(v.next_change_at)) + " → <b>" + esc(v.next_responder ? v.next_responder.name : "—") + "</b>" : "—") + "</dd>"
+        + "<dt>轮值顺序</dt><dd><div class=\"participants\">" + participants + "</div></dd></dl>"
+        + '<div class="upcoming"><div style="color:var(--faint); font-weight:600; margin-bottom:2px">后续换人</div>' + (upcoming || "<div><span>——</span></div>") + "</div></div>";
+    }).join("") || '<div class="empty small">还没有值班表</div>';
+
+    const active = state.users.filter((u) => u.active);
+    const schedOpts = state.schedulesRef.map((s) => '<option value="' + esc(s.id) + '">' + esc(s.name) + "</option>").join("");
+    const userOpts = active.map((u) => '<option value="' + esc(u.id) + '">' + esc(u.name) + " · " + esc(u.email) + "</option>").join("");
+    const nowSec = Date.now() / 1000;
+    const form = '<section class="panel"><div class="panel-head"><div><h2>安排临时顶班</h2><p class="hint">顶班区间最长 90 天；保存后立即影响后续升级步骤解析到的人，已入队通知不会改写。</p></div></div>'
+      + '<form id="override-form" class="form-grid"><div class="field"><label>值班表</label><select name="schedule_id" required>' + schedOpts + '</select></div>'
+      + '<div class="field"><label>顶班人</label><select name="responder_id" required>' + userOpts + '</select></div>'
+      + '<div class="field"><label>开始（本地时间）</label><input type="datetime-local" name="start" value="' + toLocalInput(nowSec + 3600) + '" required></div>'
+      + '<div class="field"><label>结束（本地时间）</label><input type="datetime-local" name="end" value="' + toLocalInput(nowSec + 4 * 3600) + '" required></div>'
+      + '<div class="field"><label>备注</label><input type="text" name="note" maxlength="500" placeholder="例如：晚间发布窗口顶班"></div>'
+      + '<button class="btn" type="submit">安排顶班</button></form></section>';
+
+    const ref = oc.at;
+    const overrides = [];
+    state.schedulesFull.forEach((s) => (s.overrides || []).forEach((o) => overrides.push(Object.assign({ schedule_name: s.name }, o))));
+    overrides.sort((a, b) => b.start_at - a.start_at);
+    const rows = overrides.length ? overrides.map((o) => {
+      const phase = ref >= o.start_at && ref < o.end_at ? "active" : (ref < o.start_at ? "upcoming" : "past");
+      const phaseLabel = phase === "active" ? "生效中" : (phase === "upcoming" ? "待生效" : "已结束");
+      return '<tr><td><b>' + esc(o.schedule_name) + "</b></td><td>" + esc(userName(o.responder_id)) + '<div class="mono faint">' + esc(o.responder_id) + "</div></td>"
+        + '<td class="nowrap">' + esc(fmtShort(o.start_at)) + " → " + esc(fmtShort(o.end_at)) + "</td><td>" + pill("phase-" + phase, phaseLabel) + "</td>"
+        + '<td>' + esc(o.note || "—") + '</td><td class="nowrap"><button class="btn ghost sm" data-action="delete-override" data-schedule="' + esc(o.schedule_id) + '" data-id="' + esc(o.id) + '">删除</button></td></tr>';
+    }).join("") : '<tr><td colspan="6"><div class="empty small">暂无顶班安排</div></td></tr>';
+    const table = '<section class="panel"><div class="panel-head"><h2>顶班记录</h2><span class="hint">共 ' + overrides.length + ' 条 · 参考时刻 ' + esc(fmtTime(ref)) + '</span></div><div class="table-wrap"><table><thead><tr><th>值班表</th><th>顶班人</th><th>窗口</th><th>状态</th><th>备注</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></section>";
+
+    return head + timeChip + '<div class="oncall-grid">' + cards + "</div>" + form + table;
+  }
+
+  function renderPolicies() {
+    const list = state.policiesRef;
+    const head = '<div class="page-head"><div><h1>升级策略</h1><div class="sub">策略按修订递增；事件在触发瞬间把策略完整快照写入自身，之后的策略修改不会改变进行中事件的升级节奏与目标。</div></div></div>'
+      + '<div class="callout"><b>执行语义：</b>每个步骤先通知目标当前值班人，再等待 <span class="mono">wait_sec</span> 秒等待确认；仍未确认则进入下一步。走完最后一步后若还有剩余轮次，回到第 1 步；轮次耗尽后事件保持未解决但不再产生升级任务。</div>';
+    if (!list.length) return head + '<div class="panel"><div class="empty small">还没有升级策略</div></div>';
+    const cards = list.map((p) => {
+      const chain = p.steps.map((s, idx) => '<div class="chain-step"><span class="num">' + (idx + 1) + '</span><div><div class="tg">' + (s.target_type === "schedule" ? "值班表" : "值班人") + " · " + esc(s.target_type === "schedule" ? scheduleName(s.target_id) : userName(s.target_id)) + '</div><div class="wt">通知后等待 ' + esc(fmtWait(s.wait_sec)) + ' 才进入下一步</div></div></div>').join('<span class="arrow">→</span>');
+      const noneRef = (p.steps || []).filter((s) => s.target_type === "schedule" && !state.schedulesRef.some((x) => x.id === s.target_id)).length;
+      return '<div class="policy-card"><div class="policy-head"><span class="nm">' + esc(p.name) + '</span><span class="ver">v' + p.revision + '</span><span class="pill sev-low nodot">' + p.rounds + ' 轮</span><span class="pill sev-low nodot">' + p.steps.length + ' 步 / 轮</span><span class="hint" style="margin-left:auto">共最多 ' + (p.steps.length * p.rounds) + " 次升级动作 · 更新于 " + esc(fmtShort(p.updated_at)) + "</span></div>"
+        + '<div class="chain">' + chain + (p.rounds > 1 ? '<span class="arrow">↺ 共 ' + p.rounds + " 轮</span>" : "") + "</div>"
+        + '<div class="policy-foot"><span class="mono">' + esc(p.id) + "</span>" + (noneRef ? '<span style="color:var(--bad)">有 ' + noneRef + " 个值班表目标已不存在，升级时会记录为 unresolved 并继续推进</span>" : "") + "</div></div>";
+    }).join("");
+    return head + cards;
+  }
+
+  function renderServices() {
+    const list = state.servicesRef;
+    const head = '<div class="page-head"><div><h1>服务目录</h1><div class="sub">服务绑定一条升级策略与默认严重级别；同一 <span class="mono">(service_id, fingerprint)</span> 在未解决前只保留一个事件，重复告警合并计数并允许抬高严重级别。</div></div></div>';
+    const rows = list.length ? list.map((s) => '<tr><td><b>' + esc(s.name) + '</b><div class="mono faint">' + esc(s.id) + "</div></td><td>" + esc(s.description || "—") + "</td><td>" + sevPill(s.default_severity) + "</td><td>" + esc(policyName(s.policy_id)) + '<div class="mono faint">' + esc(s.policy_id) + "</div></td><td>" + (s.enabled ? pill("st-resolved", "启用") : pill("sev-low", "已停用")) + "</td></tr>").join("")
+      : '<tr><td colspan="5"><div class="empty small">还没有服务</div></td></tr>';
+    const table = '<section class="panel"><div class="panel-head"><h2>已登记服务</h2><span class="hint">共 ' + list.length + ' 个</span></div><div class="table-wrap"><table><thead><tr><th>服务</th><th>说明</th><th>默认级别</th><th>升级策略</th><th>状态</th></tr></thead><tbody>' + rows + "</tbody></table></div></section>";
+    const sampleSvc = list.find((s) => s.enabled) || list[0];
+    const sampleId = sampleSvc ? sampleSvc.id : "svc_xxxxxxxxxxxxxxxx";
+    const curl = 'curl -X POST http://127.0.0.1:8080/api/alerts \\\n  -H "Authorization: Bearer $TOCSIN_TOKEN" \\\n  -H "Idempotency-Key: checkout-p99-20261219-01" \\\n  -H "Content-Type: application/json" \\\n  -d \'{\n    "event_id": "evt-20261219-0001",\n    "service_id": "' + sampleId + '",\n    "fingerprint": "checkout.p99_latency",\n    "title": "结算接口 P99 延迟升高",\n    "severity": "critical",\n    "labels": {"env": "prod"}\n  }\'';
+    const usage = '<section class="panel"><div class="panel-head"><h2>告警接入示例</h2><span class="hint">作用域：ingest</span></div>'
+      + '<div class="detail-grid"><div><pre class="code">' + esc(curl) + '</pre></div><div class="hint" style="line-height:1.8">'
+      + "<p style=\"margin-top:0\"><b>幂等三层：</b>① <span class=\"mono\">event_id</span> 唯一，重复事件直接返回原事件；② <span class=\"mono\">Idempotency-Key</span> 与业务写入同事务落库，同键同体重放原响应并带 <span class=\"mono\">Idempotent-Replay: true</span>，同键异体返回 409；③ 未解决的 <span class=\"mono\">(service_id, fingerprint)</span> 只保留一个事件，后续告警合并到同一事件。</p>"
+      + "<p><b>响应：</b>首次触发返回 <span class=\"mono\">201</span> 与 <span class=\"mono\">incident_created=true</span>；合并 / 重复返回 <span class=\"mono\">200</span>，并给出 <span class=\"mono\">attached</span> 或 <span class=\"mono\">duplicate_event</span>。</p>"
+      + "<p><b>严重级别：</b>未显式传入时使用服务默认级别；合并告警只能把严重级别抬高，不会降低。</p></div></div></section>";
+    return head + table + usage;
+  }
+
+  function renderAudit() {
+    const list = state.audit;
+    if (!list) return '<div class="panel"><div class="skeleton tall"></div></div>';
+    const v = state.auditVerify;
+    const verifyCls = v ? (v.ok ? " ok" : " bad") : "";
+    const verifyText = v ? (v.ok ? "哈希链完整 · 已校验 " + v.checked + " 条" : "校验失败 · 断链于记录 #" + v.broken_at + "（已校验 " + v.checked + " 条）") : "尚未校验";
+    const verifyBox = '<div class="audit-verify' + verifyCls + '"><span class="pill ' + (v && v.ok ? "st-resolved" : "st-triggered") + '">' + esc(verifyText) + '</span><span class="hint">公式：<span class="mono">sha256(prev_hash|ts|actor|action|target|detail_json)</span></span><span style="flex:1"></span><button class="btn ghost sm" data-action="verify-audit">重新校验</button></div>';
+    const rows = list.items.map((a, idx) => {
+      const prefix = (a.action.split(".")[0] || "other");
+      const cls = ["incident", "escalation", "key", "override"].includes(prefix) ? "act-" + prefix : "";
+      const detail = JSON.stringify(a.detail);
+      return "<tr><td class=\"mono\">" + a.id + '</td><td class="nowrap">' + esc(fmtShort(a.ts)) + '</td><td class="mono">' + esc(a.actor) + '</td><td><span class="act-badge ' + cls + '">' + esc(a.action) + '</span></td><td class="mono">' + esc(a.target) + '</td><td><div class="audit-detail" title="' + esc(detail) + '">' + esc(detail.length > 180 ? detail.slice(0, 180) + "…" : detail) + '</div></td><td><span class="hash" title="' + esc(a.hash) + '">' + esc(a.hash.slice(0, 12)) + "…</span></td></tr>";
+    }).join("") || '<tr><td colspan="7"><div class="empty small">暂无审计记录</div></td></tr>';
+    return '<div class="page-head"><div><h1>审计哈希链</h1><div class="sub">所有目录变更、事件状态迁移、升级步进与密钥操作按时间追加；每行哈希覆盖前一行哈希与落库字段，任何改写都会在对应记录处断链。</div></div><div class="meta"><span class="chip">共 ' + list.total + " 条 · 显示最近 " + list.items.length + " 条</span></div></div>"
+      + verifyBox + '<section class="panel flush"><div class="table-wrap"><table><thead><tr><th>#</th><th>时间</th><th>操作者</th><th>动作</th><th>目标</th><th>详情</th><th>hash</th></tr></thead><tbody>' + rows + "</tbody></table></div></section>";
+  }
+
+  function renderMain() {
+    if (!state.token) return '<div class="panel"><div class="empty"><div class="big">需要 API Key 才能加载控制台</div><div>请点击右下角「输入令牌」并粘贴管理员 Key（见 <span class="mono">data/tocsin.token</span>）。</div><div style="margin-top:14px"><button class="btn" data-action="show-token">输入令牌</button></div></div></div>';
+    if (state.fatal) return '<div class="panel"><div class="empty"><div class="big">加载失败</div><div>' + esc(state.fatal) + '</div><div style="margin-top:14px"><button class="btn" data-action="refresh">重试</button></div></div></div>';
+    if (state.loadingTab) return '<div class="panel"><div class="skeleton short"></div><div class="skeleton tall"></div><div class="skeleton"></div><div class="skeleton short"></div></div>';
+    if (state.tab === "overview") return renderOverview();
+    if (state.tab === "incidents") return renderIncidents();
+    if (state.tab === "oncall") return renderOncall();
+    if (state.tab === "policies") return renderPolicies();
+    if (state.tab === "services") return renderServices();
+    if (state.tab === "audit") return renderAudit();
+    return "";
+  }
+
+  function renderModal() {
+    if (!state.modalOpen) return "";
+    const canClose = !!state.token && state.booted;
+    return '<div class="modal-mask"><div class="modal"><button class="close" data-action="close-modal" title="关闭"' + (canClose ? "" : " style=\"display:none\"") + '>×</button>'
+      + '<div class="logo-big"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></div>'
+      + "<h2>输入 API Key</h2><p>控制台不保存密码，只把 Key 存在本浏览器 localStorage 并随请求发送。演示环境可使用 <span class=\"mono\">data/tocsin.token</span> 中的管理员令牌；只读令牌仅能查看总览、事件与值班表。</p>"
+      + (state.tokenError ? '<div class="err">' + esc(state.tokenError) + "</div>" : "")
+      + '<form id="token-form"><input id="token-input" type="password" autocomplete="off" placeholder="sk_xxxxxxxx.xxxxxxxx" required><div class="row"><button class="btn" type="submit">进入控制台</button></div></form></div></div>';
+  }
+
+  function render() {
+    const app = $("#app");
+    app.innerHTML = renderHeader() + "<main>" + renderMain() + "</main>" + renderModal();
+  }
+
+  // ------------------------------------------------------------------ 动作
+  function handleError(e) {
+    if (e && e.status === 401) {
+      state.token = ""; localStorage.removeItem("tocsin_token");
+      state.modalOpen = true; state.tokenError = "令牌无效或已失效，请重新输入。"; render(); return;
+    }
+    toast((e && e.message) || "请求失败", "bad");
+  }
+
+  async function reloadCurrent() {
+    state.loadingTab = state.tab; render();
+    try { await loadTab(state.tab); state.fatal = ""; } catch (e) { handleError(e); }
+    state.loadingTab = null; render();
+  }
+
+  async function switchTab(tab) {
+    if (!TABS.some((t) => t.id === tab)) return;
+    state.tab = tab;
+    history.replaceState(null, "", location.pathname + location.search + "#" + tab);
+    await reloadCurrent();
+  }
+
+  async function openIncident(id) {
+    if (state.tab !== "incidents") {
+      state.tab = "incidents";
+      history.replaceState(null, "", location.pathname + location.search + "#incidents");
+    }
+    state.selectedIncidentId = id; state.detail = null; state.detailLoading = true; state.loadingTab = null; render();
+    try { await loadDetail(); } catch (e) { handleError(e); }
+    state.detailLoading = false; render();
+  }
+
+  async function afterIncidentAction(message) {
+    toast(message);
+    const inc = await api("/api/incidents?limit=100");
+    state.incidents = inc.items;
+    await loadDetail();
+    render();
+  }
+
+  document.addEventListener("click", async (ev) => {
+    const el = ev.target.closest("[data-action]");
+    if (!el) return;
+    const action = el.dataset.action;
+    try {
+      if (action === "tab") { await switchTab(el.dataset.tab); }
+      else if (action === "refresh") { if (state.token) { state.fatal = ""; await loadRefs(); await reloadCurrent(); } else { state.modalOpen = true; render(); } }
+      else if (action === "show-token") { state.modalOpen = true; state.tokenError = ""; render(); setTimeout(() => { const i = $("#token-input"); if (i) i.focus(); }, 30); }
+      else if (action === "close-modal") { if (state.token && state.booted) { state.modalOpen = false; state.tokenError = ""; render(); } }
+      else if (action === "filter-incidents") { state.incidentFilter = el.dataset.filter; render(); }
+      else if (action === "open-incident") { await openIncident(el.dataset.id); }
+      else if (action === "ack-incident" || action === "resolve-incident") {
+        if (!state.selectedIncidentId) return;
+        const noteEl = $("#action-note");
+        const note = noteEl ? noteEl.value.trim() : "";
+        if (!state.actorId) { toast("请先在右上角选择当前操作人", "bad"); return; }
+        el.disabled = true;
+        const path = action === "ack-incident" ? "ack" : "resolve";
+        const data = await api("/api/incidents/" + encodeURIComponent(state.selectedIncidentId) + "/" + path, {
+          method: "POST", body: JSON.stringify({ responder_id: state.actorId, note: note }),
+        });
+        await afterIncidentAction((path === "ack" ? "已确认事件" : "已标记解决") + "，取消 " + data.cancelled_jobs + " 个待执行步骤、" + data.cancelled_notifications + " 条待投递通知");
+      }
+      else if (action === "verify-audit") {
+        const v = await api("/api/audit/verify");
+        state.auditVerify = v;
+        const list = await api("/api/audit?limit=200"); state.audit = list;
+        toast(v.ok ? "哈希链完整，共校验 " + v.checked + " 条记录" : "发现断链，位于记录 #" + v.broken_at, v.ok ? "ok" : "bad");
+        render();
+      }
+      else if (action === "oncall-at-apply") {
+        const input = $("#oncall-at");
+        if (!input || !input.value) { state.oncallAt = null; } else { const ms = new Date(input.value).getTime(); if (isNaN(ms)) { toast("时间格式不正确", "bad"); return; } state.oncallAt = ms / 1000; }
+        state.oncall = null; await reloadCurrent();
+      }
+      else if (action === "oncall-at-reset") { state.oncallAt = null; state.oncall = null; await reloadCurrent(); }
+      else if (action === "delete-override") {
+        await api("/api/schedules/" + encodeURIComponent(el.dataset.schedule) + "/overrides/" + encodeURIComponent(el.dataset.id), { method: "DELETE" });
+        toast("顶班安排已删除"); state.oncall = null; await reloadCurrent();
+      }
+    } catch (e) { handleError(e); }
+  });
+
+  document.addEventListener("change", (ev) => {
+    if (ev.target && ev.target.id === "actor-select") {
+      state.actorId = ev.target.value; localStorage.setItem("tocsin_actor", state.actorId);
+      toast("当前操作人已切换为 " + userName(state.actorId));
+      if (state.tab === "incidents" && state.selectedIncidentId) render();
+      const sel = $("#actor-select"); if (sel) sel.blur();
+    }
+  });
+
+  document.addEventListener("submit", async (ev) => {
+    const form = ev.target;
+    if (!form || !form.id) return;
+    ev.preventDefault();
+    try {
+      if (form.id === "token-form") {
+        const input = $("#token-input");
+        const val = input ? input.value.trim() : "";
+        if (!val) { state.tokenError = "请输入 API Key"; render(); return; }
+        state.token = val;
+        try {
+          await loadRefs();
+        } catch (e) {
+          if (e.status === 401) { state.token = ""; state.tokenError = "令牌无效（401），请检查是否复制完整。"; render(); return; }
+          throw e;
+        }
+        localStorage.setItem("tocsin_token", val);
+        state.modalOpen = false; state.tokenError = ""; state.fatal = ""; state.booted = true;
+        await loadTab(state.tab); render();
+      }
+      else if (form.id === "note-form") {
+        const input = $("#note-input");
+        const note = input ? input.value.trim() : "";
+        if (!note) { toast("请输入备注内容", "bad"); return; }
+        await api("/api/incidents/" + encodeURIComponent(state.selectedIncidentId) + "/notes", { method: "POST", body: JSON.stringify({ note: note }) });
+        await afterIncidentAction("备注已添加");
+      }
+      else if (form.id === "override-form") {
+        const fd = new FormData(form);
+        const startMs = new Date(String(fd.get("start") || "")).getTime();
+        const endMs = new Date(String(fd.get("end") || "")).getTime();
+        if (isNaN(startMs) || isNaN(endMs)) { toast("请填写完整的开始与结束时间", "bad"); return; }
+        await api("/api/schedules/" + encodeURIComponent(String(fd.get("schedule_id"))) + "/overrides", {
+          method: "POST", body: JSON.stringify({
+            responder_id: String(fd.get("responder_id")), start_at: startMs / 1000, end_at: endMs / 1000, note: String(fd.get("note") || ""),
+          }),
+        });
+        toast("顶班安排已保存"); state.oncall = null; await reloadCurrent();
+      }
+    } catch (e) { handleError(e); }
+  });
+
+  // ------------------------------------------------------------------ 启动与定时器
+  function tokenFromUrl() {
+    const u = new URL(location.href);
+    const t = u.searchParams.get("token");
+    if (t) {
+      localStorage.setItem("tocsin_token", t);
+      u.searchParams.delete("token");
+      const qs = u.searchParams.toString();
+      history.replaceState(null, "", u.pathname + (qs ? "?" + qs : "") + u.hash);
+      return t;
+    }
+    return localStorage.getItem("tocsin_token") || "";
+  }
+
+  async function reloadCurrentQuiet() {
+    try { await loadTab(state.tab); state.fatal = ""; if (state.tab === "overview") render(); } catch (e) { if (e.status === 401) handleError(e); }
+  }
+
+  async function boot() {
+    const u = new URL(location.href);
+    state.token = tokenFromUrl();
+    const tab = u.searchParams.get("tab") || (location.hash || "").replace(/^#/, "") || "overview";
+    if (TABS.some((t) => t.id === tab)) state.tab = tab;
+    const inc = u.searchParams.get("incident");
+    if (inc) { state.tab = "incidents"; state.selectedIncidentId = inc; }
+    if (!state.token) { state.modalOpen = true; render(); return; }
+    state.loadingTab = state.tab; render();
+    try {
+      await loadRefs();
+      await loadTab(state.tab);
+      state.booted = true;
+      state.fatal = ""; state.loadingTab = null;
+    } catch (e) {
+      state.loadingTab = null;
+      if (e.status === 401) { state.token = ""; localStorage.removeItem("tocsin_token"); state.modalOpen = true; state.tokenError = "令牌无效或已失效，请重新输入。"; }
+      else { state.fatal = e.message || "加载失败"; }
+      render();
+    }
+    if (state.token) render();
+  }
+
+  setInterval(() => {
+    document.querySelectorAll("[data-countdown]").forEach((el) => {
+      const ts = parseFloat(el.dataset.countdown);
+      if (!isNaN(ts)) el.textContent = fmtRelative(ts);
+    });
+  }, 1000);
+
+  setInterval(() => {
+    if (state.token && state.booted && !state.modalOpen && state.tab === "overview" && document.visibilityState === "visible" && !state.loadingTab) {
+      reloadCurrentQuiet();
+    }
+  }, 15000);
+
+  boot();
+})();
+</script>
+</body>
+</html>
